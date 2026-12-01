@@ -1,5 +1,7 @@
 # dosyadev
 
+dosya.dev is cloud storage for photographers, video editors and small teams who work with large files, with no download fees.
+
 Official JavaScript/TypeScript SDK for [dosya.dev](https://dosya.dev) - file storage, resumable uploads, sharing, webhooks and workspace management.
 
 [![npm version](https://img.shields.io/npm/v/dosyadev.svg)](https://www.npmjs.com/package/dosyadev)
