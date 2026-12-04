@@ -99,6 +99,8 @@ await client.upload.file({
 });
 ```
 
+A `ReadableStream` body is read once, in order. If the upload fails after reading has started the SDK cancels the stream, closing its source; a stream that completed is left as is.
+
 - Files up to 50 MiB are sent in one request; larger files use resumable 10 MiB parts. Parts are read with `Blob.slice`, so a multi-GB file is never held in memory.
 - Uploading a name that already exists in the folder creates a new version of that file.
 - The stored MIME type is derived from the file extension.

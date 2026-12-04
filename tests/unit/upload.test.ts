@@ -722,3 +722,101 @@ describe("upload.many()", () => {
     expect(results.map((r) => (r.ok ? r.fileId : null))).toEqual(files.map((f) => f.name));
   });
 });
+
+describe("Florian's 2026-12-04 report", () => {
+  it("#3 a stream's first part is guarded like a buffer's: status is read before part 1 is re-sent", async () => {
+    let first = 0;
+    const api = mockApi({
+      "POST /api/upload/init": multipartInit("upl_m", 4, 2),
+      ...partRoutes("upl_m", 2, (n) => (n === 1 && first++ === 0 ? fail(502, "bad gateway") : ok({ part_number: n, etag: `e${n}` }, 201))),
+      "GET /api/upload/upl_m/status": ok({
+        session_id: "upl_m", status: "uploading", size_bytes: 4, part_size: 2, total_parts: 2,
+        bytes_uploaded: 2, uploaded_parts: [1], has_multipart: true,
+      }),
+      "POST /api/upload/upl_m/complete": ok({ file: fileRow({ size_bytes: 4 }) }, 201),
+    });
+    await new UploadResource(api.http({ retry: RETRY })).file({
+      workspaceId: "ws_1", fileName: "big.bin", fileSize: 4, body: new Blob([bytes(4)]).stream(),
+    });
+    const seq = api.calls.map((c) => `${c.method} ${c.path}`);
+    expect(seq).toEqual([
+      "POST /api/upload/init",
+      "PUT /api/upload/upl_m/part/1",
+      "GET /api/upload/upl_m/status",
+      "PUT /api/upload/upl_m/part/2",
+      "POST /api/upload/upl_m/complete",
+    ]);
+  });
+
+  it("#4 a 429 with Retry-After re-sends the PUT to the same session instead of opening a second one", async () => {
+    let put = 0;
+    const api = mockApi({
+      "POST /api/upload/init": [singleInit("upl_1", 5), singleInit("upl_2", 5)],
+      "PUT /api/upload/upl_1": () => (put++ === 0 ? fail(429, "rate", {}, { "Retry-After": "0" }) : ok({ file: fileRow() }, 201)),
+    });
+    const result = await new UploadResource(api.http({ retry: RETRY })).file({ workspaceId: "ws_1", fileName: "a.txt", body: bytes(5) });
+    expect(result.sessionId).toBe("upl_1");
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "POST /api/upload/init",
+      "PUT /api/upload/upl_1",
+      "PUT /api/upload/upl_1",
+    ]);
+  });
+
+  it("#6 resume() passes the abort signal to the status request", async () => {
+    const api = mockApi({ "GET /api/upload/upl_m/status": ok({}) });
+    const err = await new UploadResource(api.http())
+      .resume("upl_m", bytes(4), { abortSignal: AbortSignal.abort() })
+      .catch((e) => e);
+    expect(err.name).toBe("AbortError");
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it("#7 cancels a caller's stream when a multipart upload fails, and leaves it unlocked", async () => {
+    let cancelled: unknown = null;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) { c.enqueue(new Uint8Array(1)); },
+      cancel(reason) { cancelled = reason; },
+    });
+    const api = mockApi({
+      "POST /api/upload/init": multipartInit("upl_m", 4, 2),
+      ...partRoutes("upl_m", 2, () => fail(403, "no")),
+    });
+    const err = await new UploadResource(api.http())
+      .file({ workspaceId: "ws_1", fileName: "big.bin", fileSize: 4, body: stream })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(DosyaUploadError);
+    expect(cancelled).toBe(err);
+    expect(stream.locked).toBe(false);
+  });
+
+  it("#7 cancels a caller's stream when buffering for a single-request upload fails", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) { c.enqueue(new Uint8Array(1)); },
+      cancel() { cancelled = true; },
+    });
+    const api = mockApi({
+      "POST /api/upload/init": singleInit("upl_1", 5),
+      "PUT /api/upload/upl_1": fail(403, "no"),
+    });
+    await new UploadResource(api.http()).file({ workspaceId: "ws_1", fileName: "a.txt", fileSize: 5, body: stream }).catch(() => {});
+    expect(cancelled).toBe(true);
+    expect(stream.locked).toBe(false);
+  });
+
+  it("#7 does not cancel a stream that uploaded successfully", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(bytes(4)); c.close(); },
+      cancel() { cancelled = true; },
+    });
+    const api = mockApi({
+      "POST /api/upload/init": multipartInit("upl_m", 4, 2),
+      ...partRoutes("upl_m", 2),
+      "POST /api/upload/upl_m/complete": ok({ file: fileRow({ size_bytes: 4 }) }, 201),
+    });
+    await new UploadResource(api.http()).file({ workspaceId: "ws_1", fileName: "big.bin", fileSize: 4, body: stream });
+    expect(cancelled).toBe(false);
+  });
+});

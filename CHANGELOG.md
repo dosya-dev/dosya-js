@@ -27,6 +27,13 @@ Brings the SDK in line with the current dosya.dev API. Several 0.1.0 methods did
 
 ### Fixed
 
+- Stream bodies: the first part of a multipart upload is now guarded like a buffer's (session status is read before part 1 is re-sent after a 5xx or network error), so a retry can no longer race an attempt the server is still processing and create a second storage upload.
+- A rate-limited single-request PUT (429 with `Retry-After`) is re-sent to the same session instead of opening a second one that holds a concurrency slot until it goes stale.
+- `verifyWebhookSignature` rejects a `toleranceSeconds` that is `NaN`, negative or not a number with a `TypeError`; `NaN` used to disable the timestamp check silently. `Infinity` still skips it.
+- `upload.resume()` passes `abortSignal` to its status request, and no request is sent at all on an already-aborted signal.
+- A caller's `ReadableStream` is cancelled (its source closed) when an upload fails after the SDK started reading it; it was only unlocked before.
+- `prepublishOnly` builds before type-checking, `@types/node` and `DOM.Iterable` are configured, so publishing works on a fresh checkout.
+
 - `folders.rename()` called the restore endpoint: it failed on live folders and silently restored trashed ones.
 - Multipart uploads could corrupt their session when the first parts raced; the first part is now sent alone.
 - Multipart uploads no longer read the whole file into memory; parts are sliced lazily.

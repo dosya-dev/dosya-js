@@ -84,6 +84,11 @@ async function signatureProblem(options: VerifyWebhookOptions): Promise<string |
   if (typeof secret !== "string" || secret === "") {
     throw new TypeError("verifyWebhookSignature: `secret` is required");
   }
+  // `NaN` (a missing env var run through Number()) would make every
+  // comparison false and silently skip the replay check.
+  if (typeof tolerance !== "number" || Number.isNaN(tolerance) || tolerance < 0) {
+    throw new TypeError("verifyWebhookSignature: `toleranceSeconds` must be a non-negative number (or Infinity to skip the check)");
+  }
   const body = toBytes(payload);
 
   if (header == null || header.trim() === "") {

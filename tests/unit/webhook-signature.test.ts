@@ -181,3 +181,29 @@ describe("constants", () => {
     expect(WEBHOOK_EVENT_TYPES).toContain("share.accessed");
   });
 });
+
+describe("toleranceSeconds validation (Florian 2026-12-04, #5)", () => {
+  it("rejects NaN instead of silently skipping the timestamp check", async () => {
+    const header = await signatureHeader(SECRET, BODY, 1);
+    await expect(
+      verifyWebhookSignature({ payload: BODY, header, secret: SECRET, toleranceSeconds: NaN, now: T }),
+    ).rejects.toThrow(TypeError);
+  });
+
+  it("rejects negative and non-number tolerances", async () => {
+    const header = await signatureHeader(SECRET, BODY, T);
+    await expect(
+      verifyWebhookSignature({ payload: BODY, header, secret: SECRET, toleranceSeconds: -1, now: T }),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      verifyWebhookSignature({ payload: BODY, header, secret: SECRET, toleranceSeconds: "300" as unknown as number, now: T }),
+    ).rejects.toThrow(TypeError);
+  });
+
+  it("still accepts Infinity as the documented opt-out", async () => {
+    const header = await signatureHeader(SECRET, BODY, 1);
+    await expect(
+      verifyWebhookSignature({ payload: BODY, header, secret: SECRET, toleranceSeconds: Infinity, now: T }),
+    ).resolves.toBe(true);
+  });
+});

@@ -47,7 +47,7 @@
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
     "test:watch": "vitest",
-    "prepublishOnly": "npm run typecheck && npm run build && npm run test:unit"
+    "prepublishOnly": "npm run build && npm run typecheck && npm run test:unit"
   },
   "keywords": [
     "api-client",
@@ -71,6 +71,7 @@
     "url": "https://github.com/dosya-dev/dosya-js/issues"
   },
   "devDependencies": {
+    "@types/node": "^20.19.43",
     "dotenv": "^17.4.2",
     "tsup": "^8.0.0",
     "typescript": "^5.7.0",
