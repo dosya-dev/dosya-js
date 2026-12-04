@@ -127,7 +127,7 @@ export class UploadResource {
    */
   async resume(sessionId: string, body: UploadSource, options: UploadResumeOptions = {}): Promise<UploadResult> {
     const concurrency = resolveConcurrency(options.concurrency);
-    const st = await this.status(sessionId);
+    const st = await this.status(sessionId, { abortSignal: options.abortSignal });
 
     if (st.status === "complete") {
       throw new DosyaUploadError(
@@ -518,15 +518,18 @@ export class UploadResource {
         // A dropped connection, a timeout or an edge 5xx may hide a commit that
         // happened (or is still happening). Re-sending would store the bytes
         // again as a new version, so learn the session's outcome first.
-        const settled = isPreHandlerRefusal(err)
-          ? null
-          : await this.settleBeforeRetry(session.sessionId, err, false, signal);
+        // A refusal issued before the handler ran (429 with Retry-After) never
+        // reached the session, so it is still pending and can take the PUT
+        // again. Opening a new one would leave the first holding a
+        // concurrency slot until it goes stale.
+        const reusable = isPreHandlerRefusal(err)
+          || (await this.settleBeforeRetry(session.sessionId, err, false, signal)).status === "pending";
 
         await this.http.sleep(delay, signal);
         // A session still `pending` never saw the PUT, so it can take it again.
         // Once a PUT has started the server marks the session failed, which
         // answers 409: open a new one.
-        if (settled?.status !== "pending") {
+        if (!reusable) {
           onProgress?.(progress(0, size, "initializing"));
           session = await this.init(initParams);
         }
@@ -575,11 +578,27 @@ export class UploadResource {
             );
           }
           if (uploaded.has(n)) continue;
-          await send(n, chunk);
+          if (uploaded.size === 0) {
+            // Same rule as the buffered path below: the part that creates the
+            // storage upload is never blindly re-sent, because a retry racing
+            // an attempt the server is still processing would create a second
+            // storage upload and leave the session impossible to complete.
+            await this.firstPartWithRetry(sessionId, n, chunk, signal);
+            uploaded.add(n);
+            bytesDone += partLength(n);
+            emit("uploading");
+          } else {
+            await send(n, chunk);
+          }
         }
         if (!(await chunker.atEnd())) {
           throw new DosyaUploadError(`Stream is longer than the declared size ${totalBytes}`, sessionId);
         }
+      } catch (err) {
+        // The stream was consumed up to the failure and cannot be re-used by
+        // the caller, so close its source (file handle, socket) for them.
+        await chunker.cancel(err);
+        throw err;
       } finally {
         chunker.release();
       }
@@ -950,6 +969,9 @@ async function singleBody(body: UploadSource, size: number): Promise<Blob | Uint
     }
     if (!(await chunker.atEnd())) throw new TypeError(`Stream is longer than the declared size ${size}`);
     return bytes;
+  } catch (err) {
+    await chunker.cancel(err);
+    throw err;
   } finally {
     chunker.release();
   }
@@ -1009,6 +1031,17 @@ class StreamChunker {
       this.pending = value;
     }
     return false;
+  }
+
+  /** Cancel the underlying stream so its source is closed; errors from the source are ignored. */
+  async cancel(reason: unknown): Promise<void> {
+    if (this.done) return;
+    this.done = true;
+    try {
+      await this.reader.cancel(reason);
+    } catch {
+      // The source's own cancel() failed; there is nothing left to release.
+    }
   }
 
   release(): void {

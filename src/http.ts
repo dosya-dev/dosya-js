@@ -215,6 +215,9 @@ export class HttpClient {
     const timeoutMs = opts.timeout ?? this.timeout;
 
     for (let attempt = 0; ; attempt++) {
+      // An already-aborted caller never gets a request sent on their behalf;
+      // fetch would reject anyway, but a custom `fetch` may not check.
+      if (opts.signal?.aborted) throw abortReason(opts.signal);
       const canRetry = attempt < maxRetries;
       if (this.readYourWrites && this.bookmark) headers[BOOKMARK_HEADER] = this.bookmark;
 
