@@ -18,6 +18,16 @@ const IDEMPOTENT: ReadonlySet<HttpMethod> = new Set(["GET", "HEAD", "PUT", "DELE
  */
 const OPAQUE_KEYS: ReadonlySet<string> = new Set(["permissions", "meta", "counts"]);
 
+/**
+ * Removes trailing "/" characters in linear time. A `/\/+$/` regex backtracks
+ * quadratically on inputs with long runs of "/" that are not at the end.
+ */
+export function stripTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url.charCodeAt(end - 1) === 47 /* "/" */) end--;
+  return end === url.length ? url : url.slice(0, end);
+}
+
 export function camelToSnake(str: string): string {
   return str
     .replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)
@@ -88,7 +98,7 @@ export class HttpClient {
   private bookmark: string | null = null;
 
   constructor(options: DosyaClientOptions) {
-    this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
     this.apiKey = options.apiKey;
     this.fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.maxRetries = options.retry?.maxRetries ?? 3;

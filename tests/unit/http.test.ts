@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { HttpClient } from "../../src/http.js";
+import { HttpClient, stripTrailingSlashes } from "../../src/http.js";
 import { DosyaApiError, DosyaNetworkError } from "../../src/errors.js";
 
 function mockFetch(
@@ -54,6 +54,18 @@ describe("HttpClient baseUrl", () => {
       baseUrl: "https://example.com///",
     });
     expect(client.baseUrl).toBe("https://example.com");
+  });
+
+  it("strips trailing slashes in linear time on pathological input", () => {
+    // Long run of "/" followed by a non-slash: quadratic for /\/+$/.
+    const evil = "https://example.com" + "/".repeat(200_000) + "x";
+    const start = performance.now();
+    const client = new HttpClient({ apiKey: "dos_test", baseUrl: evil });
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(client.baseUrl).toBe(evil);
+    expect(stripTrailingSlashes("/".repeat(200_000))).toBe("");
+    expect(stripTrailingSlashes("https://a.test/p//")).toBe("https://a.test/p");
+    expect(stripTrailingSlashes("https://a.test")).toBe("https://a.test");
   });
 
   it("should use custom baseUrl", () => {
