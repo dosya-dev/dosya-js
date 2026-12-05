@@ -65,7 +65,7 @@
   "homepage": "https://dosya.dev/developer/sdk",
   "repository": {
     "type": "git",
-    "url": "https://github.com/dosya-dev/dosya-js"
+    "url": "git+https://github.com/dosya-dev/dosya-js.git"
   },
   "bugs": {
     "url": "https://github.com/dosya-dev/dosya-js/issues"
