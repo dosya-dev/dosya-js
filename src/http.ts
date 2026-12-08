@@ -1,4 +1,4 @@
-import { DosyaApiError, DosyaNetworkError, DosyaTimeoutError } from "./errors.js";
+import { DosyaApiError, DosyaError, DosyaNetworkError, DosyaTimeoutError } from "./errors.js";
 import type {
   DosyaClientOptions,
   HttpMethod,
@@ -22,6 +22,32 @@ const OPAQUE_KEYS: ReadonlySet<string> = new Set(["permissions", "meta", "counts
  * Removes trailing "/" characters in linear time. A `/\/+$/` regex backtracks
  * quadratically on inputs with long runs of "/" that are not at the end.
  */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Throw unless `baseUrl` is HTTPS (or plain HTTP to this machine).
+ *
+ * Every request carries the API key as a bearer token, so an `http://` base
+ * would send the whole key in cleartext to that host and to anyone on the
+ * path. Loopback stays allowed for a local dev API. Same rule as dosya-java's
+ * `DosyaClientOptions.baseUrl`, but the URL is parsed rather than
+ * prefix-matched, so `http://localhost.evil.com` is not mistaken for loopback.
+ */
+export function assertSecureBaseUrl(baseUrl: string): void {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new DosyaError(`baseUrl is not a valid URL: ${JSON.stringify(baseUrl)}`);
+  }
+  if (url.protocol === "https:") return;
+  if (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) return;
+  throw new DosyaError(
+    `baseUrl must use HTTPS (got ${url.protocol}//${url.host}): the API key is sent with every request. ` +
+      "Plain http:// is accepted only for localhost and 127.0.0.1.",
+  );
+}
+
 export function stripTrailingSlashes(url: string): string {
   let end = url.length;
   while (end > 0 && url.charCodeAt(end - 1) === 47 /* "/" */) end--;
@@ -98,7 +124,9 @@ export class HttpClient {
   private bookmark: string | null = null;
 
   constructor(options: DosyaClientOptions) {
-    this.baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
+    const baseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
+    assertSecureBaseUrl(baseUrl);
+    this.baseUrl = stripTrailingSlashes(baseUrl);
     this.apiKey = options.apiKey;
     this.fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.maxRetries = options.retry?.maxRetries ?? 3;
