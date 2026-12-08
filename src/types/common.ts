@@ -3,7 +3,11 @@
 export interface DosyaClientOptions {
   /** API key (`dos_...`). Create one in the dosya.dev web app under Settings → API keys. */
   apiKey: string;
-  /** API origin. Defaults to `https://api.dosya.dev`. Paths already carry `/api/...`. */
+  /**
+   * API origin. Defaults to `https://api.dosya.dev`. Paths already carry `/api/...`.
+   * Must be HTTPS (plain `http://` only for localhost/127.0.0.1): the API key
+   * goes with every request. The client constructor throws otherwise.
+   */
   baseUrl?: string;
   /** Custom fetch implementation (tests, proxies, older runtimes). */
   fetch?: typeof globalThis.fetch;
