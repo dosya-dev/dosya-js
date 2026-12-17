@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import {
   verifyWebhookSignature,
@@ -205,5 +205,43 @@ describe("toleranceSeconds validation (Florian 2026-12-04, #5)", () => {
     await expect(
       verifyWebhookSignature({ payload: BODY, header, secret: SECRET, toleranceSeconds: Infinity, now: T }),
     ).resolves.toBe(true);
+  });
+});
+
+describe("signature candidate cap (Balachandhar 2026-12-17)", () => {
+  const wrong = (i: number) => `v1=${i.toString(16).padStart(64, "0")}`;
+
+  it("accepts the real signature among up to 8 candidates, in any position", async () => {
+    const hex = (await signatureHeader(SECRET, BODY, T)).split("v1=")[1];
+    const others = Array.from({ length: 7 }, (_, i) => wrong(i + 1));
+    for (const header of [
+      `t=${T},v1=${hex},${others.join(",")}`,
+      `t=${T},${others.join(",")},v1=${hex}`,
+    ]) {
+      expect(await verifyWebhookSignature({ payload: BODY, header, secret: SECRET, now: T })).toBe(true);
+    }
+  });
+
+  it("refuses a header with more than 8 v1 signatures, even if one is correct", async () => {
+    const hex = (await signatureHeader(SECRET, BODY, T)).split("v1=")[1];
+    const header = `t=${T},v1=${hex},${Array.from({ length: 8 }, (_, i) => wrong(i + 1)).join(",")}`;
+    expect(await verifyWebhookSignature({ payload: BODY, header, secret: SECRET, now: T })).toBe(false);
+    await expect(
+      constructWebhookEvent({ payload: BODY, header, secret: SECRET, now: T }),
+    ).rejects.toThrow(/more than 8 v1 signatures/);
+  });
+
+  it("hashes the body once, not once per candidate", async () => {
+    const spy = vi.spyOn(crypto.subtle, "sign");
+    const verify = vi.spyOn(crypto.subtle, "verify");
+    try {
+      const header = `t=${T},${Array.from({ length: 8 }, (_, i) => wrong(i + 1)).join(",")}`;
+      expect(await verifyWebhookSignature({ payload: BODY, header, secret: SECRET, now: T })).toBe(false);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(verify).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      verify.mockRestore();
+    }
   });
 });
