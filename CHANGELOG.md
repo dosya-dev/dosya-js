@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **`baseUrl` must be HTTPS.** The client sends your API key with every request, so an `http://` base sent it in cleartext. The constructor now throws a `DosyaError` for any non-HTTPS `baseUrl`; plain `http://` is still allowed for `localhost`, `127.0.0.1` and `[::1]` (local development). Same rule as the Java SDK.
+- **Webhook verification does a fixed amount of work.** `verifyWebhookSignature()` and `constructWebhookEvent()` used to hash the whole body once for every `v1=` value in `X-Dosya-Signature`, so an unauthenticated caller could stuff the header with a couple of hundred fake signatures and make each rejected request cost ~140x the CPU. The body is now hashed once and compared in constant time against each candidate, and a header with more than 8 `v1=` signatures is refused as malformed (dosya sends one).
 
 ## [0.2.0] - 2026-12-05
 

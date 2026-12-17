@@ -76,6 +76,9 @@ export async function constructWebhookEvent(options: VerifyWebhookOptions): Prom
 
 const encoder = new TextEncoder();
 
+/** Most `v1=` signatures one header may carry before it is refused as malformed. */
+const MAX_SIGNATURE_CANDIDATES = 8;
+
 /** Null when the signature is valid, otherwise a human-readable reason. */
 async function signatureProblem(options: VerifyWebhookOptions): Promise<string | null> {
   const { payload, header, secret } = options;
@@ -108,6 +111,12 @@ async function signatureProblem(options: VerifyWebhookOptions): Promise<string |
   if (timestamp === undefined || !/^\d+$/.test(timestamp)) {
     return "Malformed X-Dosya-Signature header: missing or invalid timestamp";
   }
+  // The server sends exactly one v1 per delivery; a few more leave room for a
+  // future secret rotation. An unbounded list let an unauthenticated caller
+  // multiply verification work by stuffing the header with candidates.
+  if (signatures.length > MAX_SIGNATURE_CANDIDATES) {
+    return `Malformed X-Dosya-Signature header: more than ${MAX_SIGNATURE_CANDIDATES} v1 signatures`;
+  }
   const valid = signatures.filter((s) => /^[0-9a-fA-F]{64}$/.test(s));
   if (valid.length === 0) {
     return "Malformed X-Dosya-Signature header: missing or invalid v1 signature";
@@ -126,18 +135,29 @@ async function signatureProblem(options: VerifyWebhookOptions): Promise<string |
     encoder.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["verify"],
+    ["sign"],
   );
   const prefix = encoder.encode(`${timestamp}.`);
   const message = new Uint8Array(prefix.length + body.length);
   message.set(prefix, 0);
   message.set(body, prefix.length);
 
+  // One HMAC over the body, however many candidates the header carries.
+  const expected = new Uint8Array(await subtle.sign("HMAC", key, message));
+  let matched = false;
   for (const hex of valid) {
-    // subtle.verify compares in constant time.
-    if (await subtle.verify("HMAC", key, hexToBytes(hex), message)) return null;
+    // Every candidate is compared in full so timing reveals nothing.
+    if (timingSafeEqual(expected, hexToBytes(hex))) matched = true;
   }
-  return "Webhook signature does not match";
+  return matched ? null : "Webhook signature does not match";
+}
+
+/** Constant-time comparison of two equal-length digests. */
+function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
+  return diff === 0;
 }
 
 function toBytes(payload: VerifyWebhookOptions["payload"]): Uint8Array {
