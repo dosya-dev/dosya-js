@@ -245,3 +245,17 @@ describe("signature candidate cap (Balachandhar 2026-12-17)", () => {
     }
   });
 });
+
+// Bounty report 2026-12-20 (ct_KINd): `now: NaN` made the age comparison false,
+// so a years-old delivery verified.
+describe("verifyWebhookSignature: non-finite now", () => {
+  it("throws instead of skipping the replay check", async () => {
+    const old = 1_000_000_000;
+    const header = await signatureHeader(SECRET, BODY, old);
+    expect(await verifyWebhookSignature({ payload: BODY, header, secret: SECRET })).toBe(false);
+    for (const now of [NaN, Infinity, -Infinity]) {
+      await expect(verifyWebhookSignature({ payload: BODY, header, secret: SECRET, now })).rejects.toThrow(TypeError);
+      await expect(constructWebhookEvent({ payload: BODY, header, secret: SECRET, now })).rejects.toThrow(TypeError);
+    }
+  });
+});

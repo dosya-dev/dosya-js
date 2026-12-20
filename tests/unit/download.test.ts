@@ -165,3 +165,49 @@ describe("download.archiveEntries() and archiveEntry()", () => {
     expect(err.status).toBe(415);
   });
 });
+
+// Bounty reports 2026-12-20: ct_wnur (the presigned URL from the API was fetched
+// whatever its scheme or host) and ct_1fXu (ttl sent unclamped).
+describe("presigned link checks", () => {
+  const cases: Array<[string, string]> = [
+    ["http://storage.test/bucket/obj", "not https"],
+    ["http://169.254.169.254/latest/meta-data/", "not https"],
+    ["https://169.254.169.254/latest/meta-data/", "internal"],
+    ["https://10.0.0.5/x", "internal"],
+    ["https://127.0.0.1/x", "internal"],
+    ["https://[::1]/x", "internal"],
+    ["https://[::ffff:169.254.169.254]/x", "internal"],
+    ["https://[fd00::1]/x", "internal"],
+    ["https://localhost/x", "internal"],
+    ["https://metadata/x", "internal"],
+    ["https://user:pw@storage.test/x", "credentials"],
+    ["file:///etc/passwd", "not https"],
+    ["not a url", "not a valid URL"],
+  ];
+  for (const [url, why] of cases) {
+    it(`refuses ${url} before fetching it`, async () => {
+      const api = mockApi({ "GET /api/files/f1/download-url": { body: { ...LINK, url } } });
+      const err = await new DownloadResource(api.http()).arrayBuffer("f1").catch((e) => e);
+      expect(String(err?.message)).toContain(why);
+      expect(api.calls.length).toBe(1);
+    });
+  }
+
+  it("still fetches an https link to a public storage host", async () => {
+    const api = mockApi({
+      "GET /api/files/f1/download-url": { body: LINK },
+      "GET /bucket/obj": { body: new Uint8Array([7]) },
+    });
+    const buf = await new DownloadResource(api.http()).arrayBuffer("f1");
+    expect(Array.from(new Uint8Array(buf))).toEqual([7]);
+  });
+
+  it("sends the clamped ttl, the same value expiresAt reports", async () => {
+    const api = mockApi({ "GET /api/files/f1/download-url": { body: LINK } });
+    const download = new DownloadResource(api.http());
+    await download.getUrl("f1", { ttl: 999_999 });
+    await download.getUrl("f1", { ttl: -5 });
+    await download.getUrl("f1", { ttl: 120 });
+    expect(api.calls.map((c) => c.query.ttl)).toEqual(["3600", "300", "120"]);
+  });
+});

@@ -124,6 +124,11 @@ async function signatureProblem(options: VerifyWebhookOptions): Promise<string |
 
   const t = parseInt(timestamp, 10);
   const now = options.now ?? Math.floor(Date.now() / 1000);
+  // NaN here would make the comparison below false and pass a delivery of any
+  // age, the same trap the tolerance check above guards against.
+  if (typeof now !== "number" || !Number.isFinite(now)) {
+    throw new TypeError("verifyWebhookSignature: `now` must be a finite number of unix seconds");
+  }
   if (Math.abs(now - t) > tolerance) {
     return `Webhook timestamp is outside the tolerance of ${tolerance}s`;
   }

@@ -35,7 +35,9 @@ export class DownloadResource {
       query: {
         version: options.version,
         ut: options.unlockToken,
-        ttl: options.ttl,
+        // The server clamps too; sending the clamped value keeps the request
+        // and the reported expiresAt saying the same thing.
+        ttl: options.ttl === undefined ? undefined : clampTtl(options.ttl),
       },
       envelope: false,
       signal: options.abortSignal,
@@ -176,7 +178,8 @@ export class DownloadResource {
       unlockToken: options.unlockToken,
       abortSignal: options.abortSignal,
     });
-    const res = await this.http.fetchFn(link.url, { method: "GET", headers, signal: options.abortSignal });
+    const target = presignedTarget(link.url, this.http.baseUrl);
+    const res = await this.http.fetchFn(target, { method: "GET", headers, signal: options.abortSignal });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       throw new DosyaApiError(res.status, `Download failed with status ${res.status}`, text, {
@@ -186,6 +189,72 @@ export class DownloadResource {
     }
     return res;
   }
+}
+
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The presigned URL, checked before it is fetched. It comes from the API's
+ * response, so a compromised or misconfigured API tier could otherwise point
+ * the SDK at plain http (the bytes readable on the wire) or at an internal
+ * address such as cloud metadata (169.254.169.254) and hand the body back to
+ * the caller. Only https to a public host is fetched; plain http and
+ * loopback are allowed only when the client itself talks to a loopback API,
+ * which is a local dev setup.
+ */
+export function presignedTarget(raw: string, baseUrl: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new DosyaError("The download link from the API is not a valid URL");
+  }
+  const devApi = isLoopbackUrl(baseUrl);
+  const host = url.hostname.toLowerCase();
+  if (url.protocol !== "https:" && !(devApi && url.protocol === "http:" && LOOPBACK.has(host))) {
+    throw new DosyaError(`Refusing a download link that is not https (got ${url.protocol}//)`);
+  }
+  if (url.username || url.password) {
+    throw new DosyaError("Refusing a download link that carries credentials");
+  }
+  if (!devApi && isInternalHost(host)) {
+    throw new DosyaError(`Refusing a download link to an internal address (${host})`);
+  }
+  return url.toString();
+}
+
+function isLoopbackUrl(raw: string): boolean {
+  try {
+    return LOOPBACK.has(new URL(raw).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/** Loopback, private, link-local, CGNAT and unspecified addresses, plus single-label names. */
+function isInternalHost(host: string): boolean {
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return true;
+  if (host.startsWith("[")) {
+    const h = host.slice(1, -1);
+    if (h === "::" || h === "::1") return true;
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
+    if (mapped) return isInternalV4(mapped[1]);
+    if (/^::ffff:/.test(h)) return true;
+    return /^(fc|fd|fe[89ab])/.test(h);
+  }
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return isInternalV4(host);
+  // A numeric host WHATWG did not normalise, or a bare name like "metadata".
+  return !host.includes(".");
+}
+
+function isInternalV4(ip: string): boolean {
+  const [a, b] = ip.split(".").map(Number);
+  return a === 0 || a === 10 || a === 127
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127)
+    || a >= 224;
 }
 
 function clampTtl(ttl: number | undefined): number {
