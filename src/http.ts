@@ -259,7 +259,7 @@ export class HttpClient {
       const canRetry = attempt < maxRetries;
       if (this.readYourWrites && this.bookmark) headers[BOOKMARK_HEADER] = this.bookmark;
 
-      this.debugFn?.(`${opts.method} ${url} (attempt ${attempt + 1}/${maxRetries + 1})`);
+      this.debugFn?.(`${opts.method} ${redactUrl(url)} (attempt ${attempt + 1}/${maxRetries + 1})`);
       const { signal, timedOut, dispose } = attemptSignal(opts.signal, timeoutMs);
 
       let res: Response;
@@ -297,7 +297,7 @@ export class HttpClient {
           { cause: err },
         );
       }
-      this.debugFn?.(`${opts.method} ${url} → ${res.status}`);
+      this.debugFn?.(`${opts.method} ${redactUrl(url)} → ${res.status}`);
       this.trackBookmark(res);
       this.extractRateLimit(res);
 
@@ -449,4 +449,38 @@ function anySignal(signals: AbortSignal[]): AbortSignal {
   };
   for (const s of signals) s.addEventListener("abort", onAbort, { once: true });
   return controller.signal;
+}
+
+/**
+ * Query parameters that carry a credential. `ut` is a file unlock token, good
+ * for an hour against every download route; the rest cover signed links.
+ */
+const SECRET_QUERY_PARAMS = new Set(["ut", "token", "password", "signature", "sig", "x-amz-signature", "x-amz-credential", "x-amz-security-token"]);
+
+/**
+ * The URL as the debug callback may show it: credential parameters replaced
+ * with `[redacted]`. Debug output ends up in consoles, CI logs and error
+ * trackers, so a token in it is a token anyone with the log can use. dosya-java
+ * masks the same parameter before logging (bounty report 2026-12-17, zizkingp).
+ */
+export function redactUrl(url: string): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return url.replace(/([?&](?:ut|token|password|signature|sig)=)[^&#]*/gi, "$1[redacted]");
+  }
+  let changed = false;
+  for (const key of [...u.searchParams.keys()]) {
+    if (SECRET_QUERY_PARAMS.has(key.toLowerCase())) {
+      u.searchParams.set(key, "[redacted]");
+      changed = true;
+    }
+  }
+  if (u.username || u.password) {
+    u.username = "";
+    u.password = "";
+    changed = true;
+  }
+  return changed ? u.toString() : url;
 }

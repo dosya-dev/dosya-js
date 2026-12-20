@@ -630,6 +630,29 @@ describe("HttpClient debug callback", () => {
     expect(debugMessages[1]).toContain("200");
   });
 
+  // Bounty report 2026-12-17 (zizkingp): download routes carry the unlock
+  // token in `ut`, and both debug lines printed the full URL.
+  it("never writes an unlock token to the debug callback", async () => {
+    const debugMessages: string[] = [];
+    const fn = mockFetch([{ status: 200, body: { ok: true } }]);
+    const client = new HttpClient({
+      apiKey: "dos_test",
+      fetch: fn,
+      debug: (msg) => debugMessages.push(msg),
+      retry: { maxRetries: 0 },
+    });
+    await client.request({ method: "GET", path: "/api/files/fil_1/raw", query: { ut: "ut_secret_123", version: 2 } });
+
+    expect(debugMessages.length).toBe(2);
+    for (const m of debugMessages) {
+      expect(m).not.toContain("ut_secret_123");
+      expect(m).toContain("version=2");
+    }
+    expect(debugMessages[0]).toContain("ut=%5Bredacted%5D");
+    // the request itself still carries the token
+    expect(String((fn as any).mock.calls[0][0])).toContain("ut=ut_secret_123");
+  });
+
   it("should log retry attempts", async () => {
     const debugMessages: string[] = [];
     const fn = mockFetch([
